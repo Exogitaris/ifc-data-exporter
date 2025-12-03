@@ -3,12 +3,15 @@ import ifcopenshell.util.element
 import json
 import sys
 import os
+import argparse
 
 # Property names to search for
 PROP_DESIGNATION = "Označení elementu"
 PROP_GROUP = "Skupina elementů"
+PROP_NAME = "Název elementu"
+GROUP_UNDEFINED = "Bez definované skupiny"
 
-def extract_grouped_data(ifc_file_path, output_file_path):
+def extract_grouped_data(ifc_file_path, output_file_path, raw_output=False):
     print(f"Loading IFC file: {ifc_file_path}...")
     try:
         model = ifcopenshell.open(ifc_file_path)
@@ -32,6 +35,7 @@ def extract_grouped_data(ifc_file_path, output_file_path):
         
         designation_value = None
         group_value = None
+        name_value = None
         
         # Search for the specific properties in all property sets
         for pset_name, props in psets.items():
@@ -39,23 +43,31 @@ def extract_grouped_data(ifc_file_path, output_file_path):
                 designation_value = props[PROP_DESIGNATION]
             if PROP_GROUP in props:
                 group_value = props[PROP_GROUP]
+            if PROP_NAME in props:
+                name_value = props[PROP_NAME]
         
-        # We only care if we have the group value
+        target_group = None
+        item_name = None
+
         if group_value:
-            # Ensure the group exists in our dictionary
-            if group_value not in grouped_data:
-                grouped_data[group_value] = []
-            
-            # Determine the item name
+            target_group = group_value
             # User specified "Name of the item is Označení elementu"
-            # If designation is missing, we might want to fallback or record it as None
             item_name = designation_value if designation_value else f"UNKNOWN ({product.Name})"
-            
-            grouped_data[group_value].append({
-                "Name": item_name,
-                "LocalId": product.id()
-            })
-            count_found += 1
+        else:
+            target_group = GROUP_UNDEFINED
+            # If this element will have value Název elementu, than the value will be name of the element. 
+            # Otherwise the name of the element will be LocalId
+            item_name = name_value if name_value else str(product.id())
+
+        # Ensure the group exists in our dictionary
+        if target_group not in grouped_data:
+            grouped_data[target_group] = []
+        
+        grouped_data[target_group].append({
+            "Name": item_name,
+            "LocalId": product.id()
+        })
+        count_found += 1
 
         if (i + 1) % 1000 == 0:
             print(f"Processed {i + 1}/{total_products} elements...")
@@ -72,21 +84,28 @@ def extract_grouped_data(ifc_file_path, output_file_path):
     
     try:
         with open(output_file_path, 'w', encoding='utf-8') as f:
-            # Use separators to remove whitespace for smaller file size (one line)
-            json.dump(sorted_data, f, separators=(',', ':'), ensure_ascii=False)
+            if raw_output:
+                json.dump(sorted_data, f, indent=4, ensure_ascii=False)
+            else:
+                # Use separators to remove whitespace for smaller file size (one line)
+                json.dump(sorted_data, f, separators=(',', ':'), ensure_ascii=False)
         print("Done!")
     except Exception as e:
         print(f"Error saving JSON file: {e}")
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python extract_grouped.py <path_to_ifc_file> [output_json_path]")
+    parser = argparse.ArgumentParser(description="Extract grouped data from IFC file.")
+    parser.add_argument("input_ifc", help="Path to the input IFC file")
+    parser.add_argument("output_json", nargs="?", help="Path to the output JSON file")
+    parser.add_argument("--raw", action="store_true", help="Save output in raw (pretty-printed) format")
+    
+    args = parser.parse_args()
+    
+    input_ifc = args.input_ifc
+    if args.output_json:
+        output_json = args.output_json
     else:
-        input_ifc = sys.argv[1]
-        if len(sys.argv) >= 3:
-            output_json = sys.argv[2]
-        else:
-            base_name = os.path.splitext(os.path.basename(input_ifc))[0]
-            output_json = f"{base_name}_grouped.json"
-            
-        extract_grouped_data(input_ifc, output_json)
+        base_name = os.path.splitext(os.path.basename(input_ifc))[0]
+        output_json = f"{base_name}_grouped.json"
+        
+    extract_grouped_data(input_ifc, output_json, args.raw)
