@@ -5,6 +5,20 @@ import sys
 import os
 import argparse
 
+
+def make_serializable(value):
+    """Convert IFC values to JSON-serializable types."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float, str, bool)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [make_serializable(v) for v in value]
+    if isinstance(value, dict):
+        return {k: make_serializable(v) for k, v in value.items()}
+    return str(value)
+
+
 # Property names to search for
 PROP_DESIGNATION = "Označení elementu"
 PROP_GROUP = "Skupina elementů"
@@ -59,14 +73,28 @@ def extract_grouped_data(ifc_file_path, output_file_path, raw_output=False):
             # Otherwise the name of the element will be LocalId
             item_name = name_value if name_value else str(product.id())
 
+        # Collect all property sets for this element
+        property_sets = {}
+        for pset_name, props in psets.items():
+            serializable_props = {}
+            for prop_name, prop_value in props.items():
+                if prop_name == "id":
+                    continue
+                serializable_props[prop_name] = make_serializable(prop_value)
+            property_sets[pset_name] = serializable_props
+
         # Ensure the group exists in our dictionary
         if target_group not in grouped_data:
             grouped_data[target_group] = []
         
-        grouped_data[target_group].append({
+        element_data = {
             "Name": item_name,
-            "LocalId": product.id()
-        })
+            "LocalId": product.id(),
+            "Type": product.is_a(),
+            "PropertySets": property_sets
+        }
+
+        grouped_data[target_group].append(element_data)
         count_found += 1
 
         if (i + 1) % 1000 == 0:
